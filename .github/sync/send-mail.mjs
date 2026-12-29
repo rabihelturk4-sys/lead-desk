@@ -27,7 +27,8 @@ async function main(){
   const attachments = [];
   if (card && card.data) { const m = String(card.data).match(/^data:([^;]+);base64,(.*)$/); if (m) attachments.push({filename: card.name || 'business-card.jpg', content: Buffer.from(m[2], 'base64'), contentType: m[1]}); }
   if (!attachments.length) { try { const {readFile} = await import('node:fs/promises'); attachments.push({filename: 'Rabih El Turk - One Broker Group.jpg', content: await readFile(new URL('../../card.jpg', import.meta.url)), contentType: 'image/jpeg'}); } catch (e) {} }   /* the OBG card in the app */
-  const mail = nodemailer.createTransport({host: (process.env.ZOHO_SMTP_HOST || (/@rtirealestate\.ae$/i.test(ZOHO_EMAIL.trim()) ? 'smtppro.zoho.com' : 'smtp.gmail.com')).trim(), port: 465, secure: true, auth: {user: ZOHO_EMAIL.trim(), pass: ZOHO_APP_PASSWORD.trim()}});
+  const {mailHosts} = await import('./mailhost.mjs'); const MH = await mailHosts(ZOHO_EMAIL); const port = process.env.ZOHO_SMTP_HOST ? 465 : MH.smtpPort;
+  const mail = nodemailer.createTransport({host: (process.env.ZOHO_SMTP_HOST || MH.smtp).trim(), port, secure: port === 465, auth: {user: ZOHO_EMAIL.trim(), pass: ZOHO_APP_PASSWORD.trim()}});
   let sent = 0, lastErr = '';
   for (const d of pending) {
     const m = d.data(); if (m.kind === 'sms') continue;
@@ -50,6 +51,6 @@ async function main(){
     }
   }
   await syncRef.set({mailRun: Date.now(), mailSent: sent, mailError: lastErr}, {merge: true});
-  console.log(`::notice::Emails sent: ${sent}.` + (lastErr ? ' Problem: ' + lastErr : ''));
+  console.log(`::notice::Mail account: ${MH.kind}${/@rtirealestate\.ae$/i.test(ZOHO_EMAIL.trim()) ? ' (old RTI address)' : ''}. Emails sent: ${sent}.` + (lastErr ? ' Problem: ' + lastErr : ''));
 }
 main().catch(e => { console.log('::error::' + (e.message || e)); process.exit(1); });
