@@ -29,6 +29,7 @@ async function main(){
   if (!attachments.length) { try { const {readFile} = await import('node:fs/promises'); attachments.push({filename: 'Rabih El Turk - One Broker Group.jpg', content: await readFile(new URL('../../card.jpg', import.meta.url)), contentType: 'image/jpeg'}); } catch (e) {} }   /* the OBG card in the app */
   const {mailHosts} = await import('./mailhost.mjs'); const MH = await mailHosts(ZOHO_EMAIL); const port = process.env.ZOHO_SMTP_HOST ? 465 : MH.smtpPort;
   const mail = nodemailer.createTransport({host: (process.env.ZOHO_SMTP_HOST || MH.smtp).trim(), port, secure: port === 465, auth: {user: ZOHO_EMAIL.trim(), pass: ZOHO_APP_PASSWORD.trim()}});
+  const oldCo = t => String(t || '').replace(/RTI Real Estate/g, 'One Broker Group').replace(/rtouficelturk@rtirealestate\.ae/gi, 'rabihtoufic@obg.ae').replace(/1511, 15th Floor, Concord Tower,? (Dubai )?Media City/g, 'Office 37, 16th Floor, Al Habtoor Business Tower, Dubai Marina');   /* emails queued before the move */
   let sent = 0, lastErr = '';
   for (const d of pending) {
     const m = d.data(); if (m.kind === 'sms') continue;
@@ -39,7 +40,7 @@ async function main(){
       if (m.kind === 'followup_email' && (!l || (l.lastAt || 0) > m.createdAt + 60e3 || ['closed', 'lost', 'meeting'].includes(l.stage))) { await d.ref.update({status: 'cancelled'}); continue; }   /* not needed if you were in touch since */
     }
     try {
-      await mail.sendMail({from: {name: cfg.myName || '', address: ZOHO_EMAIL.trim()}, to: m.to, subject: m.subject, text: m.text,
+      await mail.sendMail({from: {name: cfg.myName || '', address: ZOHO_EMAIL.trim()}, to: m.to, subject: oldCo(m.subject), text: oldCo(m.text),
         attachments: m.kind === 'na_email' || !m.kind ? attachments : [], ...(m.ics ? {icalEvent: {method: 'REQUEST', filename: 'invite.ics', content: m.ics}} : {})});
       await d.ref.update({status: 'sent', sentAt: Date.now()});
       if (m.leadId) await root.collection('leads').doc(m.leadId).update({history: admin.firestore.FieldValue.arrayUnion({t: Date.now(), k: 'note', txt: 'Email sent automatically to ' + m.to + ': ' + m.subject})}).catch(() => {});
