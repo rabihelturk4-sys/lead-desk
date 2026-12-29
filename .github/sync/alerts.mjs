@@ -7,6 +7,7 @@
 import {form} from './bitrix-sync.mjs';
 import {coachCfg, isQuiet, isDayOff, aiPlan, weekly, eveningText} from './coach.mjs';
 import {syncProjects} from './projects.mjs';
+import {syncObg} from './obg.mjs';
 import {fullImport} from './bximport.mjs';
 import {mailHosts} from './mailhost.mjs';
 const H = 3600e3, D = 24 * H;
@@ -255,6 +256,7 @@ async function main(){
 
   /* 6. Reelly projects (only when a Reelly API key is saved in Lead Desk) */
   await syncProjects({fs, root, sync, set, notes, now}).catch(e => notes.push('Reelly: ' + e.message));
+  await syncObg({root, sync, set, notes, now}).catch(e => notes.push('OBG Connect: ' + e.message));
   /* 7. Copy all Bitrix leads and comments into Lead Desk (read-only, a few hundred per run until done) */
   if (hasHook) await fullImport({admin, root, hook, cfg, sync, set, notes, leads, now}).catch(e => notes.push('Bitrix copy problem: ' + e.message));
   if (set.projNew && set.projNew.length) await nudge(`🏗 ${set.projNew.length} new project${set.projNew.length > 1 ? 's' : ''} on Reelly`, set.projNew.slice(0, 3).join(', ') + ' – tap to pitch to your clients.', './');

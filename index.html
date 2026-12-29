@@ -1067,7 +1067,8 @@ function connect(root){
   }, e => { $('#sync').textContent = 'Sync error'; toast('Could not load leads: ' + e.message); }));
   unsubs.push(db.doc('config/main').onSnapshot(s => { S.cfg = s.exists ? JSON.parse(JSON.stringify(s.data())) : {}; S.cfgLoaded = true; softRender(); if (!pushTried) { pushTried = true; refreshPush();  setTimeout(queueMonthly, 5000); } }, () => {}));
   unsubs.push(db.doc('config/sync').onSnapshot(s => { S.sync = s.exists ? s.data() : null; }, () => {}));
-  const mixProj = () => { S.proj = [...(S.myProj || []), ...(S.projR || [])]; softRender(); };
+  const mixProj = () => { S.proj = projMix(); softRender(); };
+  unsubs.push(db.doc('config/obgprojects').onSnapshot(s => { const d = s.exists ? s.data() : {}; S.projO = d.items || []; S.projOAt = d.at || 0; mixProj(); }, () => {}));   /* OBG Connect projects for sale */
   unsubs.push(db.doc('config/projects').onSnapshot(s => { const d = s.exists ? s.data() : {}; S.projR = d.items || []; S.projAt = d.at || 0; mixProj(); }, () => {}));
   unsubs.push(db.doc('config/myprojects').onSnapshot(s => { const d = s.exists ? s.data() : {}; S.myProj = d.items || []; mixProj(); }, () => {}));   /* projects you add yourself */
   unsubs.push(db.doc('config/coach').onSnapshot(s => { S.coach = s.exists ? s.data() : null; softRender(); }, () => {}));
@@ -1442,7 +1443,9 @@ async function importProjectsFile(file){
   saveMyProj(items);
   return {added: out.length, cols: Object.keys(col)};
 }
-function saveMyProj(items){ write('config/myprojects', {items, at: Date.now()}, 'set'); S.myProj = items; S.proj = [...items, ...(S.projR || [])]; }
+/* your own projects first, then OBG Connect, then Reelly – the same project is shown once */
+function projMix(){ const seen = new Set(), out = []; for (const p of [...(S.myProj || []), ...(S.projO || []), ...(S.projR || [])]) { const k = norm(p.name).replace(/[^a-z0-9]/g, ''); if (seen.has(k)) continue; seen.add(k); out.push(p); } return out; }
+function saveMyProj(items){ write('config/myprojects', {items, at: Date.now()}, 'set'); S.myProj = items; S.proj = projMix(); }
 function projSheet(l, s){
   const L = s.lang || l.lang || 'en', sel = s.ids || [], list = projList(s), shown = list.slice(0, 60), y = new Date().getFullYear();
   const areas = Object.entries((S.proj || []).reduce((m, p) => (p.area && (m[p.area] = (m[p.area] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).map(x => x[0]);
@@ -1450,7 +1453,7 @@ function projSheet(l, s){
   return head('Pitch projects to ' + esc((l.name || '').split(' ')[0]), `Pick 1–3 · ${list.length} match`)
     + `<div class="actions"><button class="btn btn-ghost" data-act="projAdd" data-id="${l.id}">➕ Add a project (paste launch text)</button></div>`
     + (!(S.proj || []).length ? '<div class="empty">No projects yet. Tap “Add a project” and paste a developer’s launch message, brochure text or email – the AI fills in the details.</div>' : '')
-    + `<div class="hint">${(S.proj || []).filter(projNew).length} new · ${(S.myProj || []).length} added by you · Reelly updated ${S.projAt ? ago(S.projAt) : '–'}</div>`
+    + `<div class="hint">${(S.proj || []).filter(projNew).length} new · ${(S.projO || []).length} from OBG Connect · ${(S.myProj || []).length} added by you · Reelly updated ${S.projAt ? ago(S.projAt) : '–'}</div>`
     + (sel.length ? `<div class="card form"><b>Your message (${sel.length} of 3)</b><textarea class="input" id="proj_msg" rows="${4 + sel.length * 2}" dir="${L === 'ar' ? 'rtl' : 'ltr'}">${esc(msg)}</textarea>
         ${sel.length >= 2 ? chipGroup('view', [['','Pitch'],['1','🚗 Viewing day plan']], s.view || '', 'projF') : ''}
         ${s.view && sel.length >= 2 ? `<div class="field"><label for="v_day">Viewing date and first viewing time</label><div class="actions"><input class="input" type="date" id="v_day" value="${esc(s.vday || new Date(Date.now() + D).toISOString().slice(0, 10))}"><input class="input" type="time" id="v_start" value="${esc(s.vstart || '10:00')}"></div></div>` : ''}
@@ -1465,7 +1468,7 @@ function projSheet(l, s){
       ${areas.length ? `<select class="input" id="proj_area"><option value="">All areas (${areas.length})</option>${areas.map(a => `<option ${s.area === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>` : ''}</div>
     <div class="list">${shown.map(p => `<button class="row prow ${sel.includes(p.id) ? 'on' : ''}" data-act="projPick" data-id="${l.id}" data-v="${esc(p.id)}">
       ${p.img ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : '<span class="av">🏗</span>'}
-      <span class="rmain"><span class="rname">${sel.includes(p.id) ? '✓ ' : ''}${projNew(p) ? '<span class="pill newbadge">NEW</span> ' : ''}${esc(p.name)}</span>
+      <span class="rmain"><span class="rname">${sel.includes(p.id) ? '✓ ' : ''}${projNew(p) ? '<span class="pill newbadge">NEW</span> ' : ''}${p.obg ? '<span class="pill">OBG</span> ' : ''}${esc(p.name)}${p.sale && p.obg && !/selling|available/i.test(p.sale) ? ' · ' + esc(p.sale) : ''}</span>
       <span class="rsub">${esc([p.area, p.dev].filter(Boolean).join(' · '))}<br>${esc([p.min ? 'from ' + money(p.min, p.cur) : '', bedTxt(p.beds) ? bedTxt(p.beds) + ' BR' : '', p.done ? 'handover ' + qtr(p.done) : '', p.plan, p.post ? 'post-handover' : ''].filter(Boolean).join(' · '))}</span></span></button>`).join('')}
       ${list.length > 60 ? `<div class="hint">Showing 60 of ${list.length} – search or filter to narrow down.</div>` : ''}${!list.length ? '<div class="empty">No project matches – remove a filter.</div>' : ''}</div>`;
 }
@@ -2175,7 +2178,7 @@ function doLost(id){ patchLead(id, {stage:'lost', hot:false, lastAt: Date.now(),
 
 /* ---------- events ---------- */
 /* Any unexpected error is shown on screen (and kept in Settings), so a button never fails silently */
-const APP_VER = '82';
+const APP_VER = '83';
 function showErr(msg){ msg = String(msg || 'unknown').slice(0, 200); try { localStorage.setItem('lastErr', new Date().toLocaleString() + ' – ' + msg); } catch (e) {} toast('Problem: ' + msg + ' – please send a screenshot', 9000); }
 window.addEventListener('error', e => showErr((e.message || e.error) + (e.lineno ? ' (line ' + e.lineno + ')' : '')));
 window.addEventListener('unhandledrejection', e => showErr(e.reason && (e.reason.message || e.reason.code) || e.reason));
