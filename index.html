@@ -1501,6 +1501,7 @@ async function importProjectsFile(file){
   return {added: out.length, cols: Object.keys(col)};
 }
 /* your own projects first, then OBG Connect, then Reelly – the same project is shown once */
+const picName = id => String(id).replace(/[^a-z0-9-]/gi, '_').slice(0, 80) + '.jpg';
 function projMix(){ const seen = new Set(), out = []; for (const p of [...(S.myProj || []), ...(S.projO || []), ...(S.projR || [])]) { const k = norm(p.name).replace(/[^a-z0-9]/g, ''); if (seen.has(k)) continue; seen.add(k); out.push(p); } return out; }
 function saveMyProj(items){ write('config/myprojects', {items, at: Date.now()}, 'set'); S.myProj = items; S.proj = projMix(); }
 function projSheet(l, s){
@@ -1517,7 +1518,7 @@ function projSheet(l, s){
         ${offerP && unitsFor(offerP).length ? `<div class="field"><label for="proj_unit">💼 Sale offer – pick a unit (${unitsFor(offerP).length} available)</label><select class="input" id="proj_unit"><option value="">No unit – normal pitch</option>${unitsFor(offerP).sort((a, b) => a.price - b.price).map(u => `<option value="${esc(u.unit)}" ${s.unit === u.unit ? 'selected' : ''}>${esc([u.unit, u.type, u.size ? Math.round(u.size) + ' sq ft' : '', u.view, aed(u.price)].filter(Boolean).join(' · '))}</option>`).join('')}</select></div>` : offerP && (S.units || []).length ? '<div class="hint">No units of this project in your availability file.</div>' : ''}
         ${sel.length >= 2 ? chipGroup('view', [['','Pitch'],['1','🚗 Viewing day plan']], s.view || '', 'projF') : ''}
         ${s.view && sel.length >= 2 ? `<div class="field"><label for="v_day">Viewing date and first viewing time</label><div class="actions"><input class="input" type="date" id="v_day" value="${esc(s.vday || new Date(Date.now() + D).toISOString().slice(0, 10))}"><input class="input" type="time" id="v_start" value="${esc(s.vstart || '10:00')}"></div></div>` : ''}
-        ${sel.length === 1 ? chipGroup('full', [['','Short pitch'],['1','Full details (asked for info)']], s.full || '', 'projF') : ''}${chipGroup('bro', [['','Short'],['1','+ brochure links']], s.bro || '', 'projF')}${chipGroup('plang', LANGS, L, 'projLang')}${sendRow(l, msg, L)}</div>` : '')
+        ${sel.length === 1 ? chipGroup('full', [['','Short pitch'],['1','Full details (asked for info)']], s.full || '', 'projF') : ''}${chipGroup('bro', [['','Short'],['1','+ brochure links']], s.bro || '', 'projF')}${chipGroup('plang', LANGS, L, 'projLang')}${sendRow(l, msg, L)}${navigator.canShare ? `<button class="btn btn-primary" data-act="projPicShare" data-id="${l.id}">📷 WhatsApp with picture${sel.length > 1 ? 's' : ''}</button><div class="hint">Opens your phone’s share menu – choose WhatsApp, then ${esc((l.name || 'the client').split(' ')[0])}. The text is also copied, in case WhatsApp leaves it out.</div>` : ''}</div>` : '')
     + `<div class="form"><input class="input" id="proj_q" type="search" placeholder="Search project, area or developer…" value="${esc(s.q || '')}" autocomplete="off">
       ${chipGroup('sort', [['new','🆕 Newest'],['price','Lowest price'],['hand','Handover soonest']], s.sort || 'new', 'projF')}
       ${chipGroup('fresh', [['','All projects'],['1','Only new (14 days)']], s.fresh || '', 'projF')}
@@ -2238,7 +2239,7 @@ function doLost(id){ patchLead(id, {stage:'lost', hot:false, lastAt: Date.now(),
 
 /* ---------- events ---------- */
 /* Any unexpected error is shown on screen (and kept in Settings), so a button never fails silently */
-const APP_VER = '85';
+const APP_VER = '86';
 function showErr(msg){ msg = String(msg || 'unknown').slice(0, 200); try { localStorage.setItem('lastErr', new Date().toLocaleString() + ' – ' + msg); } catch (e) {} toast('Problem: ' + msg + ' – please send a screenshot', 9000); }
 window.addEventListener('error', e => showErr((e.message || e.error) + (e.lineno ? ' (line ' + e.lineno + ')' : '')));
 window.addEventListener('unhandledrejection', e => showErr(e.reason && (e.reason.message || e.reason.code) || e.reason));
@@ -2259,6 +2260,16 @@ document.addEventListener('click', e => {
     case 'slotsToggle': S.sheet.slots = !S.sheet.slots; renderSheet(); break;
     case 'projOpen': { const l = S.leads.get(id), b = l.budget || '', pre = /< ?1M/.test(b) ? '1' : /1–2M/.test(b) ? '2' : /2–5M/.test(b) ? '5' : /5M/.test(b) ? '5+' : '';
       openSheet('projects', id, {ids: [], lang: (S.sheet && S.sheet.lang) || l.lang || 'en', budget: pre, sort: 'new'}); break; }
+    case 'projPicShare': { const sh = S.sheet, l = S.leads.get(id), txt = ($('#proj_msg') || {}).value || sh.msg || '';
+      const ps = (sh.ids || []).map(x => (S.proj || []).find(p => p.id === x)).filter(Boolean);
+      try { navigator.clipboard.writeText(txt).then(() => {}, () => {}); } catch (_) {}
+      toast('Getting the picture…');
+      Promise.all(ps.map(p => fetch('pimg/' + picName(p.id)).then(r => r.ok && /image/.test(r.headers.get('content-type') || '') ? r.blob() : null).catch(() => null)))
+        .then(bs => { const files = bs.map((b, i) => b && new File([b], ps[i].name.replace(/[^\w -]/g, '').slice(0, 40) + '.jpg', {type: 'image/jpeg'})).filter(Boolean);
+          if (!files.length) { toast('No picture saved for this project yet – sending the text only', 5000); window.open(waLink(l, txt), '_blank'); return; }
+          const data = {files, text: txt}; if (!navigator.canShare(data)) { toast('This phone cannot share pictures from the browser – sending the text only', 5000); window.open(waLink(l, txt), '_blank'); return; }
+          return navigator.share(data).then(() => patchLead(id, {lastAt: Date.now()}, {k: 'wa', txt: 'WhatsApp with picture: ' + ps.map(p => p.name).join(', ')}), () => {}); });
+      break; }
     case 'projPick': { const sh = S.sheet, v = t.dataset.v, ids = sh.ids || [];
       if (ids.includes(v)) sh.ids = ids.filter(x => x !== v); else if (ids.length >= 3) { toast('Up to 3 projects per message'); break; } else sh.ids = [...ids, v];
       sh.msg = ''; sh.unit = ''; renderSheet(); break; }

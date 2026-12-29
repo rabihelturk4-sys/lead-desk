@@ -50,6 +50,18 @@ jobs:
           ZOHO_APP_PASSWORD: ${{ secrets.ZOHO_APP_PASSWORD }}
           ZOHO_SMTP_HOST: ${{ secrets.ZOHO_SMTP_HOST }}
           LEADDESK_UID: ${{ secrets.LEADDESK_UID }}
+      - name: Save project pictures
+        if: always()
+        run: |
+          node .github/sync/pics.mjs
+          if [ -n "$(git status --porcelain pimg)" ]; then
+            git config user.name "lead-desk-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pimg && git commit -m "Project pictures for WhatsApp" && (git push || (git pull --rebase && git push))
+          fi
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          LEADDESK_UID: ${{ secrets.LEADDESK_UID }}
       # GitHub pauses scheduled runs after 60 days without commits; an empty commit every 45 days keeps it running.
       - name: Keep the schedule active
         run: |
