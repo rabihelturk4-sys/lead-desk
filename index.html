@@ -1750,7 +1750,7 @@ function viewMsgs(){
     <div class="field"><span class="lbl">Business card</span>${S.cfg.cardName ? `<div class="hint">✓ ${esc(S.cfg.cardName)} – attached to the automatic emails</div>${S.cardPreview ? `<img src="${S.cardPreview}" alt="Business card" style="max-width:100%;border-radius:8px">` : ''}` : '<div class="hint">No card attached to emails yet. Add your new business card (picture or PDF).</div>'}
       <div class="actions"><label class="btn btn-ghost" for="card_file">${S.cfg.cardName ? 'Change card' : 'Add business card'}</label>${S.cfg.cardName ? '<button class="btn btn-ghost" data-act="cardDel">Remove</button>' : ''}</div>
       <input type="file" id="card_file" accept="image/*,application/pdf" hidden></div>
-    <div class="field"><label for="c_myemail">Your email (Zoho)</label><input class="input" id="c_myemail" type="email" data-cfg="myEmail" value="${esc(myEmail())}"></div>
+    <div class="field"><label for="c_myemail">Your work email (the one Lead Desk sends from)</label><input class="input" id="c_myemail" type="email" data-cfg="myEmail" value="${esc(myEmail())}"></div>
     <div class="field"><label for="c_sig">Email signature</label><textarea class="input" id="c_sig" data-cfg="emailSig" placeholder="${esc(mailSig())}">${esc(S.cfg.emailSig || '')}</textarea></div>
   </div>
   <div class="card form">

@@ -26,7 +26,7 @@ async function main(){
   const card = (await root.collection('config').doc('card').get()).data();
   const attachments = [];
   if (card && card.data) { const m = String(card.data).match(/^data:([^;]+);base64,(.*)$/); if (m) attachments.push({filename: card.name || 'business-card.jpg', content: Buffer.from(m[2], 'base64'), contentType: m[1]}); }
-  const mail = nodemailer.createTransport({host: (process.env.ZOHO_SMTP_HOST || 'smtppro.zoho.com').trim(), port: 465, secure: true, auth: {user: ZOHO_EMAIL.trim(), pass: ZOHO_APP_PASSWORD.trim()}});
+  const mail = nodemailer.createTransport({host: (process.env.ZOHO_SMTP_HOST || (/@rtirealestate\.ae$/i.test(ZOHO_EMAIL.trim()) ? 'smtppro.zoho.com' : 'smtp.gmail.com')).trim(), port: 465, secure: true, auth: {user: ZOHO_EMAIL.trim(), pass: ZOHO_APP_PASSWORD.trim()}});
   let sent = 0, lastErr = '';
   for (const d of pending) {
     const m = d.data(); if (m.kind === 'sms') continue;

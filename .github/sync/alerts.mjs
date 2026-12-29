@@ -148,7 +148,7 @@ async function main(){
   if (ZOHO_EMAIL && ZOHO_APP_PASSWORD) {
     try {
       const {ImapFlow} = await import('imapflow'), {simpleParser} = await import('mailparser');
-      const imap = new ImapFlow({host: (process.env.ZOHO_IMAP_HOST || 'imappro.zoho.com').trim(), port: 993, secure: true, auth: {user: ZOHO_EMAIL.trim(), pass: ZOHO_APP_PASSWORD.trim()}, logger: false});
+      const imap = new ImapFlow({host: (process.env.ZOHO_IMAP_HOST || (/@rtirealestate\.ae$/i.test(ZOHO_EMAIL.trim()) ? 'imappro.zoho.com' : 'imap.gmail.com')).trim(), port: 993, secure: true, auth: {user: ZOHO_EMAIL.trim(), pass: ZOHO_APP_PASSWORD.trim()}, logger: false});
       await imap.connect(); const lock = await imap.getMailboxLock('INBOX');
       try {
         const next = imap.mailbox.uidNext, last = sync.imapUid;
