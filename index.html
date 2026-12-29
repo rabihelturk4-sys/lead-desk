@@ -581,7 +581,9 @@ const PROJ_LINE = {en: ['One project I can especially recommend right now is ', 
 /* Your name in messages: Settings name, else the first line of the email signature, else Rabih */
 const OFFICE_DEF = 'Office 37, 16th Floor, Al Habtoor Business Tower, Dubai Marina, Dubai';
 const CO = () => (S.cfg.company || 'One Broker Group').trim();
-const myName = () => (S.cfg.myName || (S.cfg.emailSig || '').split('\n')[0] || 'Rabih').trim();
+/* your name only – a company name typed in the name field or the signature's first line is skipped */
+const isCoLine = t => /one\s*broker|\bobg\b|\brti\b|real estate|group|llc|properties/i.test(t || '') || (S.cfg.company && (t || '').toLowerCase().includes(S.cfg.company.toLowerCase()));
+const myName = () => ([S.cfg.myName, ...(S.cfg.emailSig || '').split('\n')].map(t => (t || '').trim()).find(t => t && !isCoLine(t) && !/@|https?:|\+?\d[\d\s]{6,}/.test(t)) || 'Rabih El Turk');
 function fill(txt, l){
   const f = S.cfg.focus || {}; const first = (l.name || '').trim().split(/\s+/)[0] || '';
   const mt = l.meetingAt ? new Date(l.meetingAt).toLocaleString(LOCALE[l.lang] || 'en-GB', {weekday:'long', day:'numeric', month:'long', hour:'2-digit', minute:'2-digit', timeZoneName:'short'}) : '';
@@ -2135,7 +2137,7 @@ function doLost(id){ patchLead(id, {stage:'lost', hot:false, lastAt: Date.now(),
 
 /* ---------- events ---------- */
 /* Any unexpected error is shown on screen (and kept in Settings), so a button never fails silently */
-const APP_VER = '80';
+const APP_VER = '81';
 function showErr(msg){ msg = String(msg || 'unknown').slice(0, 200); try { localStorage.setItem('lastErr', new Date().toLocaleString() + ' – ' + msg); } catch (e) {} toast('Problem: ' + msg + ' – please send a screenshot', 9000); }
 window.addEventListener('error', e => showErr((e.message || e.error) + (e.lineno ? ' (line ' + e.lineno + ')' : '')));
 window.addEventListener('unhandledrejection', e => showErr(e.reason && (e.reason.message || e.reason.code) || e.reason));

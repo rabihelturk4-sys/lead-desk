@@ -40,7 +40,7 @@ async function main(){
       if (m.kind === 'followup_email' && (!l || (l.lastAt || 0) > m.createdAt + 60e3 || ['closed', 'lost', 'meeting'].includes(l.stage))) { await d.ref.update({status: 'cancelled'}); continue; }   /* not needed if you were in touch since */
     }
     try {
-      await mail.sendMail({from: {name: cfg.myName || '', address: ZOHO_EMAIL.trim()}, to: m.to, subject: oldCo(m.subject), text: oldCo(m.text),
+      await mail.sendMail({from: {name: (/one\s*broker|\bobg\b|\brti\b/i.test(cfg.myName || '') ? 'Rabih El Turk' : cfg.myName || 'Rabih El Turk') + ' | One Broker Group', address: ZOHO_EMAIL.trim()}, to: m.to, subject: oldCo(m.subject), text: oldCo(m.text),
         attachments: m.kind === 'na_email' || !m.kind ? attachments : [], ...(m.ics ? {icalEvent: {method: 'REQUEST', filename: 'invite.ics', content: m.ics}} : {})});
       await d.ref.update({status: 'sent', sentAt: Date.now()});
       if (m.leadId) await root.collection('leads').doc(m.leadId).update({history: admin.firestore.FieldValue.arrayUnion({t: Date.now(), k: 'note', txt: 'Email sent automatically to ' + m.to + ': ' + m.subject})}).catch(() => {});
