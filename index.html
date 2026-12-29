@@ -1277,11 +1277,11 @@ async function gemModels(key){
 }
 const gemGone = (status, msg) => status === 404 || /no longer available|not found|is not supported|deprecated/i.test(msg || '');
 const gemKey = () => (aiProvider(aiKey()) === 'gemini' ? aiKey() : '') || ((S.priv || {}).geminiKey || '');
-async function gemini(prompt, json){
+async function gemini(prompt, json, parts){
   const key = gemKey(); if (!key) throw {code: 'nokey', message: 'Add a free Google Gemini key in Settings → AI picture reading (aistudio.google.com/apikey)'};
   for (const model of await gemModels(key)) {
     const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(key), {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({contents: [{parts: [{text: prompt}]}], generationConfig: {temperature: 0.8, ...(json ? {responseMimeType: 'application/json'} : {})}})}).catch(() => { throw {code: 'net', message: 'No connection to Gemini'}; });
+      body: JSON.stringify({contents: [{parts: [...(parts || []), {text: prompt}]}], generationConfig: {temperature: parts ? 0.2 : 0.8, ...(json ? {responseMimeType: 'application/json'} : {})}})}).catch(() => { throw {code: 'net', message: 'No connection to Gemini'}; });
     const j = await r.json().catch(() => ({}));
     if (!r.ok && gemGone(r.status, j.error && j.error.message)) continue;
     if (r.status === 429) throw {code: 'busy', message: 'Gemini free limit reached for now – try again in a minute'};
@@ -1368,12 +1368,50 @@ const pDone = v => { const t = String(v || ''), q = t.match(/q([1-4])\D*(20\d\d)
 async function aiReadProject(text){
   return gemini(`Extract the off-plan property project from this text (a developer launch message, brochure or email). Reply only JSON: {"name":"","developer":"","area":"","from_price_aed":"","bedrooms":"e.g. Studio–3","handover":"e.g. Q4 2027 or Ready","payment_plan":"e.g. 60/40","post_handover":true/false,"brochure_url":""}. Use "" when unknown; never guess numbers.\n\nText:\n${text.slice(0, 6000)}`, true);
 }
+/* Upload project files from your laptop (PDF brochures, pictures, Word, text, Excel) – several at once or a whole folder; the AI reads each one */
+const PJ_PROMPT = 'Extract every off-plan property project described in this file (brochure, price list, fact sheet or launch message). Reply only JSON: {"projects":[{"name":"","developer":"","area":"","from_price_aed":"","bedrooms":"e.g. Studio–3","handover":"e.g. Q4 2027 or Ready","payment_plan":"e.g. 60/40","post_handover":true/false,"brochure_url":""}]}. Use "" when unknown; never guess numbers. If the file has no project, reply {"projects":[]}.';
+const fileB64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(f); });
+const loadMammoth = () => window.mammoth ? Promise.resolve(window.mammoth) : new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js'; sc.onload = () => ok(window.mammoth); sc.onerror = () => no(new Error('Could not load the Word reader')); document.head.appendChild(sc); });
+const pjFromAI = j => ({id: 'my' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: String(j.name || '').slice(0, 80), dev: String(j.developer || '').slice(0, 60), area: String(j.area || '').slice(0, 60), region: 'Dubai', min: pNum(j.from_price_aed), cur: 'AED', sale: '',
+  done: pDone(j.handover), img: '', bro: /^https?:\/\//.test(j.brochure_url || '') ? j.brochure_url : '', beds: pBeds(j.bedrooms), plan: String(j.payment_plan || '').slice(0, 40), post: !!j.post_handover, seen: Date.now(), mine: true});
+async function readProjectFile(f){
+  const n = f.name.toLowerCase(), wait = ms => new Promise(r => setTimeout(r, ms));
+  if (/\.(xlsx|xls|csv)$/.test(n)) return {added: (await importProjectsFile(f)).added};
+  let parts = null, text = '';
+  if (/\.docx$/.test(n)) text = (await (await loadMammoth()).extractRawText({arrayBuffer: await f.arrayBuffer()})).value;
+  else if (/\.(txt|md|eml)$/.test(n) || f.type.startsWith('text/')) text = await f.text();
+  else if (f.type === 'application/pdf' || /\.pdf$/.test(n) || f.type.startsWith('image/')) {
+    if (f.size > 15e6) throw new Error('too big (max 15 MB)');
+    parts = [{inline_data: {mime_type: f.type || 'application/pdf', data: await fileB64(f)}}];
+  } else throw new Error('this file type is not supported');
+  const ask = () => gemini(PJ_PROMPT + (text ? '\n\nFile text:\n' + text.slice(0, 20000) : ''), true, parts);
+  let j; try { j = await ask(); } catch (e) { if (e.code !== 'busy') throw e; await wait(40e3); j = await ask(); }
+  const have = new Set((S.myProj || []).map(p => norm(p.name + '|' + p.area)));
+  const add = (j.projects || (j.name ? [j] : [])).filter(x => x && x.name).map(pjFromAI).filter(p => { const k = norm(p.name + '|' + p.area); if (have.has(k)) return false; have.add(k); return true; });
+  if (add.length) saveMyProj([...add, ...(S.myProj || [])]);
+  return {added: add.length};
+}
+async function uploadProjectFiles(files){
+  files = [...files].filter(f => !/^\./.test(f.name) && f.size); if (!files.length) return;
+  if (!gemKey() && files.some(f => !/\.(xlsx|xls|csv)$/i.test(f.name))) { toast('Add your free Gemini key first (Settings → AI picture reading)', 9000); return; }
+  let added = 0; const bad = [];
+  for (let i = 0; i < files.length; i++) {
+    toast(`Reading ${i + 1} of ${files.length}: ${files[i].name}…`, 60000);
+    try { added += (await readProjectFile(files[i])).added; } catch (e) { bad.push(files[i].name + ' (' + (e.message || e) + ')'); }
+    if (i < files.length - 1) await new Promise(r => setTimeout(r, 4000));   /* stays inside Gemini's free limit */
+  }
+  toast(`${added} projects added from ${files.length - bad.length} files ✓` + (bad.length ? ` · Not read: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? ' +' + (bad.length - 3) : ''}` : ''), 15000);
+  if (S.sheet) renderSheet();
+}
 function projAddSheet(s){
   const f = s.f || {}, mine = S.myProj || [];
   const fld = (k, label, ph) => `<div class="field"><label for="pa_${k}">${label}</label><input class="input" id="pa_${k}" data-pa="${k}" value="${esc(f[k] || '')}" placeholder="${ph || ''}"></div>`;
   return head('Add a project', 'Paste what the developer or broker sent you – the AI fills in the details')
     + `<div class="form"><textarea class="input" id="pa_text" rows="5" placeholder="Paste the launch message, brochure text or email here…">${esc(s.text || '')}</textarea>
       <button class="btn btn-primary" data-act="projAiRead">✨ Fill in with AI (free)</button>
+      <label class="btn btn-primary" for="pa_files">📁 Upload project files from my laptop (PDF, pictures, Word, Excel – several at once)</label><input type="file" id="pa_files" multiple accept=".pdf,image/*,.docx,.txt,.xlsx,.xls,.csv" hidden>
+      <label class="btn btn-ghost" for="pa_dir">🗂 Upload a whole folder</label><input type="file" id="pa_dir" webkitdirectory multiple hidden>
+      <div class="hint">Each file is read by the AI and saved as a project. Brochures with several projects give several projects.</div>
       <label class="btn btn-ghost" for="pa_file">📄 Import a list (Excel or CSV, e.g. Property Monitor export)</label><input type="file" id="pa_file" accept=".xlsx,.xls,.csv" hidden>${s.busy ? '<div class="hint">Reading…</div>' : ''}${s.err ? `<div class="banner">${esc(s.err)}</div>` : ''}
       ${fld('name', 'Project name *', 'e.g. Sobha Hartland II')}${fld('dev', 'Developer', 'e.g. Sobha')}${fld('area', 'Area', 'e.g. MBR City')}
       ${fld('price', 'From price (AED)', 'e.g. 1.65M')}${fld('beds', 'Bedrooms', 'e.g. Studio–3')}${fld('hand', 'Handover', 'e.g. Q4 2027 or Ready')}
@@ -2137,7 +2175,7 @@ function doLost(id){ patchLead(id, {stage:'lost', hot:false, lastAt: Date.now(),
 
 /* ---------- events ---------- */
 /* Any unexpected error is shown on screen (and kept in Settings), so a button never fails silently */
-const APP_VER = '81';
+const APP_VER = '82';
 function showErr(msg){ msg = String(msg || 'unknown').slice(0, 200); try { localStorage.setItem('lastErr', new Date().toLocaleString() + ' – ' + msg); } catch (e) {} toast('Problem: ' + msg + ' – please send a screenshot', 9000); }
 window.addEventListener('error', e => showErr((e.message || e.error) + (e.lineno ? ' (line ' + e.lineno + ')' : '')));
 window.addEventListener('unhandledrejection', e => showErr(e.reason && (e.reason.message || e.reason.code) || e.reason));
@@ -2797,6 +2835,7 @@ document.addEventListener('change', async e => { if (e.target.id !== 'leads_file
   try { const r = await importLeadsFile(f); toast(`${r.added} new leads, ${r.updated} updated${r.skipped ? ', ' + r.skipped + ' empty rows skipped' : ''} ✓ (columns: ${r.cols.join(', ')})`, 10000); }
   catch (err) { toast('Import failed: ' + (err.message || err), 9000); }
 });
+document.addEventListener('change', e => { if (e.target.id !== 'pa_files' && e.target.id !== 'pa_dir') return; const fs = [...e.target.files]; e.target.value = ''; uploadProjectFiles(fs); });
 document.addEventListener('change', async e => { if (e.target.id !== 'pa_file') return; const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   toast('Reading ' + f.name + '…');
   try { const r = await importProjectsFile(f); toast(r.added ? `${r.added} projects imported ✓ (columns found: ${r.cols.join(', ')})` : 'No new projects in this file', 9000); renderSheet(); }
