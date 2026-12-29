@@ -3,7 +3,12 @@ VERSION:3.0
 N:El Turk;Rabih;;;
 FN:Rabih El Turk
 ORG:One Broker Group
-TITLE:Sales Manager
+TITLE:Relationship Manager
 TEL;TYPE=CELL,VOICE:+971585519020
+TEL;TYPE=WORK,VOICE:+97145825999
+EMAIL;TYPE=WORK:rabihtoufic@obg.ae
+URL:https://www.obg.ae
+URL:https://www.obgconnect.ae
+ADR;TYPE=WORK:;Office 37;16th Floor, Al Habtoor Business Tower, Dubai Marina;Dubai;;;United Arab Emirates
 NOTE:Your trusted partner in Dubai real estate
 END:VCARD

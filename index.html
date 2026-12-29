@@ -579,6 +579,7 @@ const CARD_LBL = {en: '📇 My business card: ', sv: '📇 Mitt visitkort: ', ar
 const PROJ_LINE = {en: ['One project I can especially recommend right now is ', ' in ', ', starting from '], sv: ['Ett projekt jag särskilt kan rekommendera just nu är ', ' i ', ', från '],
   ar: ['من المشاريع التي أنصح بها بشكل خاص حالياً ', ' في ', '، تبدأ الأسعار من '], ru: ['Особенно рекомендую сейчас проект ', ' в районе ', ', цены от ']};
 /* Your name in messages: Settings name, else the first line of the email signature, else Rabih */
+const OFFICE_DEF = 'Office 37, 16th Floor, Al Habtoor Business Tower, Dubai Marina, Dubai';
 const CO = () => (S.cfg.company || 'One Broker Group').trim();
 const myName = () => (S.cfg.myName || (S.cfg.emailSig || '').split('\n')[0] || 'Rabih').trim();
 function fill(txt, l){
@@ -588,7 +589,7 @@ function fill(txt, l){
   const lh = leadHour(l), hh = lh == null ? (new Date().getUTCHours() + 4) % 24 : lh;
   const map = {greet: (GREET[l.lang] || GREET.en)[hh < 12 ? 0 : hh < 17 ? 1 : 2], cardlink: S.cfg.cardLink === false ? '' : '\n\n' + (CARD_LBL[l.lang] || CARD_LBL.en) + CARD_URL, card: CARD_LINE[l.lang] || CARD_LINE.en,   /* your uploaded card */ link: l.meetLink || '',
     projectline: f.project ? '\n\n' + P[0] + f.project + (f.area ? P[1] + f.area : '') + (f.price ? P[2] + f.price : '') + '.' : '',
-    linkline: l.meetLink ? '\n\n' + (LINK_LBL[l.lang] || LINK_LBL.en) + l.meetLink : '', name:first, me:myName(), co:CO(), office:S.cfg.officeAddr || '', officemap:'https://maps.google.com/?q=' + encodeURIComponent(S.cfg.officeAddr || CO() + ' Dubai'), project:f.project || l.project || '', area:f.area || '', price:f.price || '', plan:f.plan || '', handover:f.handover || '', meeting:mt};
+    linkline: l.meetLink ? '\n\n' + (LINK_LBL[l.lang] || LINK_LBL.en) + l.meetLink : '', name:first, me:myName(), co:CO(), office:(S.cfg.officeAddr || OFFICE_DEF), officemap:'https://maps.google.com/?q=' + encodeURIComponent((S.cfg.officeAddr || OFFICE_DEF).replace(/^Office 37, /, '')), project:f.project || l.project || '', area:f.area || '', price:f.price || '', plan:f.plan || '', handover:f.handover || '', meeting:mt};
   return String(txt || '').replace(/RTI Real Estate/g, '{co}').replace(/\{(\w+)\}/g, (m, k) => k in map ? map[k] : m).replace(/\s+([,.!?،])/g, '$1');
 }
 /* Email subject for any message (messages made for WhatsApp get a fitting general subject) */
@@ -621,7 +622,7 @@ function mailLink(l, subj, body){
   if (m === 'gmail') return 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(to) + '&su=' + encodeURIComponent(subj || '') + '&body=' + encodeURIComponent(body || '');
   return mailto;
 }
-const MY_EMAIL = 'rtouficelturk@rtirealestate.ae';
+const MY_EMAIL = 'rabihtoufic@obg.ae';
 const myEmail = () => (S.cfg.myEmail || MY_EMAIL).trim();
 const mailSig = () => (S.cfg.emailSig || [S.cfg.myName, CO(), myEmail()].filter(Boolean).join('\n')).trim();
 /* Botim has no link that opens a chat with a number: open the app (Android: by package; computer: Botim Web) and copy the number / text */
@@ -674,7 +675,7 @@ function telLink(num, cls, inner, id = ''){
 }
 function suggestTpl(l){
   const n = Date.now();
-  if (S.cfg.officeAddr && l.stage === 'meeting' && l.meetingKind === 'Office' && l.meetingAt > Date.now() && l.meetingAt - Date.now() < 30*H) return 'office';
+  if (l.stage === 'meeting' && l.meetingKind === 'Office' && l.meetingAt > Date.now() && l.meetingAt - Date.now() < 30*H) return 'office';
   if (l.stage === 'meeting') { if (l.meetingAt && l.meetingAt < n) return 'after_meeting'; return (l.meetingAt && l.meetingAt - n < 30*H) ? 'meeting_remind' : 'meeting_confirm'; }
   if (['later','pool'].includes(l.stage) && l.nextAt && l.nextAt <= endToday() && knownClient(l)) return 'callback_agreed';   /* they asked you to come back now */
   if (l.stage === 'lost' || (l.lastAt && n - l.lastAt > 30*D)) return 'reengage';
@@ -1655,7 +1656,7 @@ function viewMsgs(){
     ${HAS_VOICE ? `<div class="field"><span class="lbl">Speak comments in</span>${chipGroup('voice', VOICE_LANGS, S.cfg.voiceLang || 'en-US', 'setVoice')}</div>` : ''}
     <div class="field"><label for="c_me">Your name in messages</label><input class="input" id="c_me" data-cfg="myName" value="${esc(S.cfg.myName || '')}" placeholder="e.g. Rabih"></div>
     <div class="field"><label for="c_co">Your company</label><input class="input" id="c_co" data-cfg="company" value="${esc(S.cfg.company || '')}" placeholder="One Broker Group"></div>
-    <div class="field"><label for="c_office">Office address (used in the office location message)</label><input class="input" id="c_office" data-cfg="officeAddr" value="${esc(S.cfg.officeAddr || '')}" placeholder="e.g. Office 101, Building, Area, Dubai"></div>
+    <div class="field"><label for="c_office">Office address (used in the office location message)</label><input class="input" id="c_office" data-cfg="officeAddr" value="${esc((S.cfg.officeAddr || OFFICE_DEF))}" placeholder="${esc(OFFICE_DEF)}"></div>
     <div class="field"><label for="c_project">Project</label><input class="input" id="c_project" data-cfg="focus.project" value="${esc(f.project || '')}" placeholder="e.g. Emaar Creek Beach"></div>
     <div class="row2">
       <div class="field"><label for="c_area">Area</label><input class="input" id="c_area" data-cfg="focus.area" value="${esc(f.area || '')}" placeholder="e.g. Dubai Creek Harbour"></div>
@@ -1747,7 +1748,7 @@ function viewMsgs(){
     <div class="field"><span class="lbl">Calendar invite by email when you book a meeting</span>${chipGroup('autoInvite', [['1','On'],['0','Off']], autoOn('autoInvite') ? '1' : '0', 'setAuto')}</div>
     <button class="btn btn-ghost" data-act="testNaMail">Send a test of the final email to me (${esc(myEmail())})</button>
     <div class="field"><span class="lbl">Add my digital business card link to WhatsApp messages (shows the card as a preview)</span>${chipGroup('cardLink', [['1','On'],['0','Off']], S.cfg.cardLink === false ? '0' : '1', 'setAuto')}<div class="hint"><a href="card.html" target="_blank" rel="noopener">Open my card page</a></div></div>
-    <div class="field"><span class="lbl">Business card</span>${S.cfg.cardName ? `<div class="hint">✓ ${esc(S.cfg.cardName)} – attached to the automatic emails</div>${S.cardPreview ? `<img src="${S.cardPreview}" alt="Business card" style="max-width:100%;border-radius:8px">` : ''}` : '<div class="hint">No card attached to emails yet. Add your new business card (picture or PDF).</div>'}
+    <div class="field"><span class="lbl">Business card</span>${S.cfg.cardName ? `<div class="hint">✓ ${esc(S.cfg.cardName)} – attached to the automatic emails</div>${S.cardPreview ? `<img src="${S.cardPreview}" alt="Business card" style="max-width:100%;border-radius:8px">` : ''}` : '<div class="hint">Using your One Broker Group card (card.jpg). Add another picture or PDF to replace it.</div><img src="card.jpg" alt="Business card" style="max-width:100%;border-radius:8px">'}
       <div class="actions"><label class="btn btn-ghost" for="card_file">${S.cfg.cardName ? 'Change card' : 'Add business card'}</label>${S.cfg.cardName ? '<button class="btn btn-ghost" data-act="cardDel">Remove</button>' : ''}</div>
       <input type="file" id="card_file" accept="image/*,application/pdf" hidden></div>
     <div class="field"><label for="c_myemail">Your work email (the one Lead Desk sends from)</label><input class="input" id="c_myemail" type="email" data-cfg="myEmail" value="${esc(myEmail())}"></div>
@@ -2075,7 +2076,7 @@ const autoOn = k => S.cfg[k] !== false;   /* follow-up, monthly and invite email
 /* Calendar invite (.ics) so the meeting lands in the client's calendar */
 function meetingIcs(l){
   const z = t => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, ''), e = x => String(x || '').replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
-  const me = S.cfg.myName || CO(), loc = l.meetLink || (l.meetingKind === 'Office' ? (S.cfg.officeAddr ? CO() + ', ' + S.cfg.officeAddr : CO() + ', Dubai') : l.meetingKind || 'Call');
+  const me = S.cfg.myName || CO(), loc = l.meetLink || (l.meetingKind === 'Office' ? CO() + ', ' + (S.cfg.officeAddr || OFFICE_DEF) : l.meetingKind || 'Call');
   return ['BEGIN:VCALENDAR', 'PRODID:-//Lead Desk//EN', 'VERSION:2.0', 'METHOD:REQUEST', 'BEGIN:VEVENT', `UID:ld-${l.id}-${l.meetingAt}@lead-desk`, 'DTSTAMP:' + z(Date.now()),
     'DTSTART:' + z(l.meetingAt), 'DTEND:' + z(l.meetingAt + H), 'SUMMARY:' + e(`Meeting with ${me} – ${CO()}`), 'LOCATION:' + e(loc),
     'DESCRIPTION:' + e((l.meetingKind || 'Meeting') + (l.meetLink ? '\nLink: ' + l.meetLink : '')), `ORGANIZER;CN=${e(me)}:mailto:${myEmail()}`,
@@ -2134,7 +2135,7 @@ function doLost(id){ patchLead(id, {stage:'lost', hot:false, lastAt: Date.now(),
 
 /* ---------- events ---------- */
 /* Any unexpected error is shown on screen (and kept in Settings), so a button never fails silently */
-const APP_VER = '79';
+const APP_VER = '80';
 function showErr(msg){ msg = String(msg || 'unknown').slice(0, 200); try { localStorage.setItem('lastErr', new Date().toLocaleString() + ' – ' + msg); } catch (e) {} toast('Problem: ' + msg + ' – please send a screenshot', 9000); }
 window.addEventListener('error', e => showErr((e.message || e.error) + (e.lineno ? ' (line ' + e.lineno + ')' : '')));
 window.addEventListener('unhandledrejection', e => showErr(e.reason && (e.reason.message || e.reason.code) || e.reason));
