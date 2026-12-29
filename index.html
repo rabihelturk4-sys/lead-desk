@@ -1068,6 +1068,7 @@ function connect(root){
   unsubs.push(db.doc('config/main').onSnapshot(s => { S.cfg = s.exists ? JSON.parse(JSON.stringify(s.data())) : {}; S.cfgLoaded = true; softRender(); if (!pushTried) { pushTried = true; refreshPush();  setTimeout(queueMonthly, 5000); } }, () => {}));
   unsubs.push(db.doc('config/sync').onSnapshot(s => { S.sync = s.exists ? s.data() : null; }, () => {}));
   const mixProj = () => { S.proj = projMix(); softRender(); };
+  unsubs.push(db.doc('config/units').onSnapshot(s => { const d = s.exists ? s.data() : {}; S.units = d.items || []; S.unitsAt = d.at || 0; softRender(); }, () => {}));   /* units for sale offers */
   unsubs.push(db.doc('config/obgprojects').onSnapshot(s => { const d = s.exists ? s.data() : {}; S.projO = d.items || []; S.projOAt = d.at || 0; mixProj(); }, () => {}));   /* OBG Connect projects for sale */
   unsubs.push(db.doc('config/projects').onSnapshot(s => { const d = s.exists ? s.data() : {}; S.projR = d.items || []; S.projAt = d.at || 0; mixProj(); }, () => {}));
   unsubs.push(db.doc('config/myprojects').onSnapshot(s => { const d = s.exists ? s.data() : {}; S.myProj = d.items || []; mixProj(); }, () => {}));   /* projects you add yourself */
@@ -1345,6 +1346,61 @@ function projMessage(l, ids, L, bro, full){
   const lines = ps.map(p => `• *${p.name}*` + (p.area ? ' – ' + p.area : '') + '\n  ' + [p.min ? T[1] + ' ' + money(p.min, p.cur) : '', bedTxt(p.beds) ? bedTxt(p.beds) + ' BR' : '', p.done ? (p.done < Date.now() ? T[4] : qtr(p.done)) : '', p.plan || ''].filter(Boolean).join(' · ') + (bro && p.bro ? '\n  ' + T[3] + ': ' + p.bro : ''));
   return `${head}\n\n${lines.join('\n')}\n\n${T[2]}\n– ${myName().split(' ')[0]}`;
 }
+/* Unit availability from the broker portal export (Excel/CSV) → sale offers. Columns are found by their names; one sheet per project works too */
+const UCOL = {project: /^(project|project name|development|building|tower)$|project/i, unit: /unit\s*(no|number|#|code|ref)?$|^unit|apartment no|property no|^no\.?$/i, type: /unit type|type|bed|typology|layout|configuration/i,
+  view: /view|facing|orientation/i, floor: /^floor|level/i, size: /total.*(area|size|sq)|^(area|size|bua|saleable|sellable)|sq\.?\s*ft|sqft/i, internal: /internal|suite|indoor/i, external: /external|balcony|terrace|outdoor/i,
+  price: /price|value|amount|aed/i, status: /status|availability/i, parking: /parking/i, plan: /payment plan|plan/i};
+async function importUnitsFile(file){
+  const X = await loadXLSX(), wb = X.read(await file.arrayBuffer(), {type: 'array', cellDates: true}), out = [], projs = new Set();
+  for (const sn of wb.SheetNames) {
+    const rows = X.utils.sheet_to_json(wb.Sheets[sn], {header: 1, raw: false, defval: ''});
+    const hi = rows.slice(0, 30).findIndex(r => r.filter(c => String(c).trim()).length >= 3 && r.some(c => UCOL.unit.test(String(c).trim())) && r.some(c => UCOL.price.test(String(c).trim())));
+    if (hi < 0) continue;
+    const hdr = rows[hi].map(c => String(c).trim()), col = {};
+    for (const [k, re] of Object.entries(UCOL)) { const i = hdr.findIndex((h, j) => re.test(h) && !Object.values(col).includes(j) && !(k === 'price' && /per|psf|sq|vat amount|^vat$/i.test(h)) && !(k === 'type' && UCOL.status.test(h)) && !(k === 'unit' && /type|price|size|area/i.test(h))); if (i >= 0) col[k] = i; }
+    const vi = hdr.findIndex(h => /incl.*vat|inc\.? vat|with vat/i.test(h)); if (vi >= 0 && !/incl/i.test(hdr[col.price] || '')) col.price = vi;   /* the price the client pays */
+    const v = (r, k) => col[k] == null ? '' : String(r[col[k]] ?? '').trim();
+    for (const r of rows.slice(hi + 1)) {
+      const unit = v(r, 'unit'), price = pNum(v(r, 'price')); if (!unit || !price) continue;
+      const st = v(r, 'status'); if (/sold|reserved|booked|hold|blocked|unavailable|not available/i.test(st)) continue;   /* only units you can sell */
+      const project = (v(r, 'project') || sn).slice(0, 80); projs.add(project);
+      out.push({project, unit: unit.slice(0, 30), type: v(r, 'type').slice(0, 40), view: v(r, 'view').slice(0, 40), floor: v(r, 'floor').slice(0, 10),
+        size: pNum(v(r, 'size')) || (pNum(v(r, 'internal')) + pNum(v(r, 'external'))) || 0, price, status: st.slice(0, 20), parking: v(r, 'parking').slice(0, 10), plan: v(r, 'plan').slice(0, 40)});
+    }
+  }
+  if (!out.length) throw new Error('No units with a unit number and a price were found – send me the file and I will adjust the import');
+  let items = out; while (JSON.stringify(items).length > 900000) items = items.slice(0, Math.floor(items.length * 0.9));
+  write('config/units', {items, at: Date.now(), file: file.name.slice(0, 80)}, 'set'); S.units = items; S.unitsAt = Date.now();
+  return {units: items.length, projects: projs.size};
+}
+const pkey = t => norm(t).replace(/[^a-z0-9]/g, '');
+const unitsFor = p => { const k = pkey(p.name); return (S.units || []).filter(u => { const q = pkey(u.project); return q && (q === k || (q.length > 4 && k.includes(q)) || (k.length > 4 && q.includes(k))); }); };
+/* "30:70" / "20:30:50" / "60/40" → [during construction %, ..., on handover %] */
+const planParts = t => { const n = String(t || '').match(/\d{1,3}/g); if (!n || n.length < 2) return null; const a = n.map(Number); return a.reduce((x, y) => x + y, 0) === 100 ? a : null; };
+const OFFER_TXT = {
+  en: {hi: 'Hi {name}, here is the offer for the unit we discussed:', unit: 'Unit', type: 'Type', size: 'Size', view: 'View', floor: 'Floor', price: 'Price', plan: 'Payment plan', book: 'Down payment', cons: 'During construction', hand: 'On handover', after: 'After handover', step: 'Instalment', dld: 'DLD fee (4%)', handover: 'Handover', note: 'Prices and availability can change – I can reserve this unit for you today.', end: 'Shall I send the booking details?'},
+  sv: {hi: 'Hej {name}, här är erbjudandet på bostaden vi pratade om:', unit: 'Bostad', type: 'Typ', size: 'Storlek', view: 'Utsikt', floor: 'Våning', price: 'Pris', plan: 'Betalningsplan', book: 'Handpenning', cons: 'Under byggtiden', hand: 'Vid tillträde', after: 'Efter tillträde', step: 'Delbetalning', dld: 'DLD-avgift (4 %)', handover: 'Tillträde', note: 'Priser och tillgång kan ändras – jag kan reservera bostaden åt dig i dag.', end: 'Ska jag skicka bokningsuppgifterna?'},
+  ar: {hi: 'مرحباً {name}، إليك العرض الخاص بالوحدة التي تحدثنا عنها:', unit: 'الوحدة', type: 'النوع', size: 'المساحة', view: 'الإطلالة', floor: 'الطابق', price: 'السعر', plan: 'خطة الدفع', book: 'الدفعة الأولى', cons: 'خلال البناء', hand: 'عند التسليم', after: 'بعد التسليم', step: 'دفعة', dld: 'رسوم دائرة الأراضي (4٪)', handover: 'التسليم', note: 'الأسعار والتوفر قابلة للتغيير – يمكنني حجز هذه الوحدة لك اليوم.', end: 'هل أرسل لك تفاصيل الحجز؟'},
+  ru: {hi: 'Здравствуйте, {name}! Вот предложение по объекту, который мы обсуждали:', unit: 'Юнит', type: 'Тип', size: 'Площадь', view: 'Вид', floor: 'Этаж', price: 'Цена', plan: 'План оплаты', book: 'Первый взнос', cons: 'Во время строительства', hand: 'При сдаче', after: 'После сдачи', step: 'Платёж', dld: 'Сбор DLD (4%)', handover: 'Сдача', note: 'Цены и наличие могут меняться – могу забронировать этот юнит для вас сегодня.', end: 'Отправить детали бронирования?'}};
+const aed = v => 'AED ' + Math.round(v).toLocaleString('en-US');
+function offerText(l, p, u, L){
+  const T = OFFER_TXT[L] || OFFER_TXT.en, plan = u.plan || p.plan, parts = planParts(plan), lines = [];
+  lines.push(T.hi.replace('{name}', (l.name || '').split(' ')[0]), '', `🏢 *${p.name}*` + (p.area ? ' – ' + p.area : '') + (p.dev ? ' (' + p.dev + ')' : ''));
+  lines.push(`${T.unit}: ${u.unit}` + (u.floor ? ` · ${T.floor} ${u.floor}` : ''));
+  if (u.type) lines.push(`${T.type}: ${u.type}`); if (u.size) lines.push(`${T.size}: ${Math.round(u.size).toLocaleString('en-US')} sq ft`); if (u.view) lines.push(`${T.view}: ${u.view}`);
+  lines.push(`💰 ${T.price}: *${aed(u.price)}*`);
+  if (parts) {
+    lines.push('', `📅 ${T.plan} ${parts.join('/')}:`);
+    const names = parts.length === 2 ? [T.cons, T.hand] : parts.length === 3 ? [T.book, T.cons, T.hand] : parts.map((x, i) => T.step + ' ' + (i + 1));
+    if (p.post && parts.length >= 2) names[names.length - 1] = T.after;
+    parts.forEach((x, i) => lines.push(`• ${names[i]}: ${x}% = ${aed(u.price * x / 100)}`));
+  } else if (plan) lines.push(`📅 ${T.plan}: ${plan}`);
+  lines.push(`• ${T.dld}: ${aed(u.price * 0.04)}`);
+  if (p.done) lines.push(`🔑 ${T.handover}: ${p.done < Date.now() ? 'Ready' : qtr(p.done)}`);
+  if (p.page || p.bro) lines.push('', '📄 ' + (p.page || p.bro));
+  lines.push('', T.note, T.end, '– ' + myName().split(' ')[0] + ', ' + CO());
+  return lines.join('\n');
+}
 function projList(s){
   const q = norm(s.q || ''), now = Date.now(), y = new Date().getFullYear();
   const maxP = {'1': 1e6, '2': 2e6, '5': 5e6}[s.budget] || 0, minP = s.budget === '5+' ? 5e6 : s.budget === '5' ? 2e6 : s.budget === '2' ? 1e6 : 0;
@@ -1449,12 +1505,15 @@ function saveMyProj(items){ write('config/myprojects', {items, at: Date.now()}, 
 function projSheet(l, s){
   const L = s.lang || l.lang || 'en', sel = s.ids || [], list = projList(s), shown = list.slice(0, 60), y = new Date().getFullYear();
   const areas = Object.entries((S.proj || []).reduce((m, p) => (p.area && (m[p.area] = (m[p.area] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).map(x => x[0]);
-  const msg = s.msg || (sel.length ? (s.view && sel.length >= 2 ? viewingPlan(l, sel, L, s.vday, s.vstart) : projMessage(l, sel, L, s.bro, s.full)) : '');
+  const offerP = sel.length === 1 ? (S.proj || []).find(x => x.id === sel[0]) : null, offerU = offerP && s.unit ? unitsFor(offerP).find(u => u.unit === s.unit) : null;
+  const msg = s.msg || (offerU ? offerText(l, offerP, offerU, L) : sel.length ? (s.view && sel.length >= 2 ? viewingPlan(l, sel, L, s.vday, s.vstart) : projMessage(l, sel, L, s.bro, s.full)) : '');
   return head('Pitch projects to ' + esc((l.name || '').split(' ')[0]), `Pick 1–3 · ${list.length} match`)
-    + `<div class="actions"><button class="btn btn-ghost" data-act="projAdd" data-id="${l.id}">➕ Add a project (paste launch text)</button></div>`
+    + `<div class="actions"><button class="btn btn-ghost" data-act="projAdd" data-id="${l.id}">➕ Add a project (paste launch text)</button><label class="btn btn-ghost" for="units_file">📊 Import unit availability (portal export)</label><input type="file" id="units_file" accept=".xlsx,.xls,.csv" hidden></div>`
+    + `<div class="hint">${(S.units || []).length ? `${S.units.length} units for sale offers · updated ${ago(S.unitsAt)}` : 'Import the availability file from the broker portal to send sale offers for a unit.'}</div>`
     + (!(S.proj || []).length ? '<div class="empty">No projects yet. Tap “Add a project” and paste a developer’s launch message, brochure text or email – the AI fills in the details.</div>' : '')
     + `<div class="hint">${(S.proj || []).filter(projNew).length} new · ${(S.projO || []).length} from OBG Connect · ${(S.myProj || []).length} added by you · Reelly updated ${S.projAt ? ago(S.projAt) : '–'}</div>`
     + (sel.length ? `<div class="card form"><b>Your message (${sel.length} of 3)</b><textarea class="input" id="proj_msg" rows="${4 + sel.length * 2}" dir="${L === 'ar' ? 'rtl' : 'ltr'}">${esc(msg)}</textarea>
+        ${offerP && unitsFor(offerP).length ? `<div class="field"><label for="proj_unit">💼 Sale offer – pick a unit (${unitsFor(offerP).length} available)</label><select class="input" id="proj_unit"><option value="">No unit – normal pitch</option>${unitsFor(offerP).sort((a, b) => a.price - b.price).map(u => `<option value="${esc(u.unit)}" ${s.unit === u.unit ? 'selected' : ''}>${esc([u.unit, u.type, u.size ? Math.round(u.size) + ' sq ft' : '', u.view, aed(u.price)].filter(Boolean).join(' · '))}</option>`).join('')}</select></div>` : offerP && (S.units || []).length ? '<div class="hint">No units of this project in your availability file.</div>' : ''}
         ${sel.length >= 2 ? chipGroup('view', [['','Pitch'],['1','🚗 Viewing day plan']], s.view || '', 'projF') : ''}
         ${s.view && sel.length >= 2 ? `<div class="field"><label for="v_day">Viewing date and first viewing time</label><div class="actions"><input class="input" type="date" id="v_day" value="${esc(s.vday || new Date(Date.now() + D).toISOString().slice(0, 10))}"><input class="input" type="time" id="v_start" value="${esc(s.vstart || '10:00')}"></div></div>` : ''}
         ${sel.length === 1 ? chipGroup('full', [['','Short pitch'],['1','Full details (asked for info)']], s.full || '', 'projF') : ''}${chipGroup('bro', [['','Short'],['1','+ brochure links']], s.bro || '', 'projF')}${chipGroup('plang', LANGS, L, 'projLang')}${sendRow(l, msg, L)}</div>` : '')
@@ -2178,7 +2237,7 @@ function doLost(id){ patchLead(id, {stage:'lost', hot:false, lastAt: Date.now(),
 
 /* ---------- events ---------- */
 /* Any unexpected error is shown on screen (and kept in Settings), so a button never fails silently */
-const APP_VER = '83';
+const APP_VER = '84';
 function showErr(msg){ msg = String(msg || 'unknown').slice(0, 200); try { localStorage.setItem('lastErr', new Date().toLocaleString() + ' – ' + msg); } catch (e) {} toast('Problem: ' + msg + ' – please send a screenshot', 9000); }
 window.addEventListener('error', e => showErr((e.message || e.error) + (e.lineno ? ' (line ' + e.lineno + ')' : '')));
 window.addEventListener('unhandledrejection', e => showErr(e.reason && (e.reason.message || e.reason.code) || e.reason));
@@ -2201,7 +2260,7 @@ document.addEventListener('click', e => {
       openSheet('projects', id, {ids: [], lang: (S.sheet && S.sheet.lang) || l.lang || 'en', budget: pre, sort: 'new'}); break; }
     case 'projPick': { const sh = S.sheet, v = t.dataset.v, ids = sh.ids || [];
       if (ids.includes(v)) sh.ids = ids.filter(x => x !== v); else if (ids.length >= 3) { toast('Up to 3 projects per message'); break; } else sh.ids = [...ids, v];
-      sh.msg = ''; renderSheet(); break; }
+      sh.msg = ''; sh.unit = ''; renderSheet(); break; }
     case 'projAdd': S.backTo = S.sheet; openSheet('projadd', id, {f: {}}); break;
     case 'projAiRead': { const sh = S.sheet, txt = ($('#pa_text') || {}).value || ''; if (!txt.trim()) { toast('Paste the launch text first'); break; } sh.text = txt; sh.busy = true; sh.err = ''; renderSheet();
       aiReadProject(txt).then(j => { sh.busy = false; sh.f = {...sh.f, name: j.name || sh.f.name, dev: j.developer || '', area: j.area || '', price: j.from_price_aed || '', beds: j.bedrooms || '', hand: j.handover || '', plan: j.payment_plan || '', post: !!j.post_handover, bro: j.brochure_url || ''}; if (S.sheet === sh) renderSheet(); },
@@ -2837,6 +2896,12 @@ document.addEventListener('change', async e => { if (e.target.id !== 'leads_file
   toast('Reading ' + f.name + '…');
   try { const r = await importLeadsFile(f); toast(`${r.added} new leads, ${r.updated} updated${r.skipped ? ', ' + r.skipped + ' empty rows skipped' : ''} ✓ (columns: ${r.cols.join(', ')})`, 10000); }
   catch (err) { toast('Import failed: ' + (err.message || err), 9000); }
+});
+document.addEventListener('change', e => { if (e.target.id !== 'proj_unit' || !S.sheet) return; S.sheet.unit = e.target.value; S.sheet.msg = ''; renderSheet(); });
+document.addEventListener('change', async e => { if (e.target.id !== 'units_file') return; const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  toast('Reading ' + f.name + '…');
+  try { const r = await importUnitsFile(f); toast(`${r.units} available units from ${r.projects} projects ✓ – pick a project, then a unit, for a sale offer`, 10000); renderSheet(); }
+  catch (err) { toast('Import failed: ' + (err.message || err), 10000); }
 });
 document.addEventListener('change', e => { if (e.target.id !== 'pa_files' && e.target.id !== 'pa_dir') return; const fs = [...e.target.files]; e.target.value = ''; uploadProjectFiles(fs); });
 document.addEventListener('change', async e => { if (e.target.id !== 'pa_file') return; const f = e.target.files[0]; e.target.value = ''; if (!f) return;
